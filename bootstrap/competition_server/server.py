@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import sys
-import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -77,14 +76,12 @@ def _fingerprint(payload: dict[str, Any]) -> str:
 class CompetitionService:
     """Synchronous Add/Search adapter with retry-safe request IDs.
 
-    The offline stores are process-local dictionaries. A single re-entrant lock
-    protects their multi-index write sequence from the evaluator's 64 concurrent
-    Add workers and prevents Search from observing a partially indexed message.
+    Requests are dispatched directly to the kernel, matching the original HTTP
+    surface's ``ThreadingHTTPServer`` concurrency behavior.
     """
 
     def __init__(self, native_server: Server) -> None:
         self._native = native_server
-        self._operation_lock = threading.RLock()
         self._completed_adds: dict[str, tuple[str, dict[str, Any]]] = {}
 
     @classmethod
@@ -130,53 +127,52 @@ class CompetitionService:
             "session_id": session_id,
         }
 
-        with self._operation_lock:
-            completed = self._completed_adds.get(request_id)
-            if completed is not None:
-                previous_fingerprint, previous_response = completed
-                if previous_fingerprint != payload_fingerprint:
-                    raise CompetitionError(
-                        409,
-                        "request_id was already used with a different Add payload",
-                        kind="Conflict",
-                    )
-                return dict(previous_response)
+        completed = self._completed_adds.get(request_id)
+        if completed is not None:
+            previous_fingerprint, previous_response = completed
+            if previous_fingerprint != payload_fingerprint:
+                raise CompetitionError(
+                    409,
+                    "request_id was already used with a different Add payload",
+                    kind="Conflict",
+                )
+            return dict(previous_response)
 
-            status, body = self._native.dispatch(
-                "batch_add",
-                {
-                    "defaults": {
-                        "tenant_id": _TENANT_ID,
-                        "scope": user_id,
-                        "stream_id": session_id,
-                        "metadata": {
-                            "request_id": request_id,
-                            "session_id": session_id,
-                        },
+        status, body = self._native.dispatch(
+            "batch_add",
+            {
+                "defaults": {
+                    "tenant_id": _TENANT_ID,
+                    "scope": user_id,
+                    "stream_id": session_id,
+                    "metadata": {
+                        "request_id": request_id,
+                        "session_id": session_id,
                     },
-                    "items": items,
-                    "continue_on_error": False,
                 },
+                "items": items,
+                "continue_on_error": False,
+            },
+        )
+        outcomes = body.get("outcomes", []) if isinstance(body, dict) else []
+        if status != 200 or len(outcomes) != len(items) or any(
+            not item.get("ok") for item in outcomes if isinstance(item, dict)
+        ):
+            message = body.get("message") or body.get("error") or "native Add failed"
+            raise CompetitionError(
+                status if 400 <= status < 500 else 500,
+                str(message),
+                kind="NativeAddError",
             )
-            outcomes = body.get("outcomes", []) if isinstance(body, dict) else []
-            if status != 200 or len(outcomes) != len(items) or any(
-                not item.get("ok") for item in outcomes if isinstance(item, dict)
-            ):
-                message = body.get("message") or body.get("error") or "native Add failed"
-                raise CompetitionError(
-                    status if 400 <= status < 500 else 500,
-                    str(message),
-                    kind="NativeAddError",
-                )
-            if any(not isinstance(item, dict) for item in outcomes):
-                raise CompetitionError(
-                    500,
-                    "native Add returned malformed outcomes",
-                    kind="InternalError",
-                )
+        if any(not isinstance(item, dict) for item in outcomes):
+            raise CompetitionError(
+                500,
+                "native Add returned malformed outcomes",
+                kind="InternalError",
+            )
 
-            self._completed_adds[request_id] = (payload_fingerprint, dict(response))
-            return response
+        self._completed_adds[request_id] = (payload_fingerprint, dict(response))
+        return response
 
     def search(self, payload: dict[str, Any]) -> dict[str, Any]:
         query = _required_string(payload, "query")
@@ -195,16 +191,15 @@ class CompetitionService:
 
         # The evaluator's options are intentionally not added to the query: Search
         # returns memory evidence, never an option-derived answer.
-        with self._operation_lock:
-            status, body = self._native.dispatch(
-                "search",
-                {
-                    "tenant_id": _TENANT_ID,
-                    "scope": user_id,
-                    "query": query,
-                    "k": top_k,
-                },
-            )
+        status, body = self._native.dispatch(
+            "search",
+            {
+                "tenant_id": _TENANT_ID,
+                "scope": user_id,
+                "query": query,
+                "k": top_k,
+            },
+        )
         if status != 200:
             message = body.get("message") or body.get("error") or "native Search failed"
             raise CompetitionError(

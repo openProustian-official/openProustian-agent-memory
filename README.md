@@ -16,8 +16,8 @@ then calls Search for ranked memory evidence. The published benchmark families c
 
 The public runner uses up to 64 Add workers and 32 Search workers, sends at most 20
 messages per Add request, requests up to `top_k=100`, and allows long HTTP timeouts.
-This adapter serializes access to the process-local indexes so Add returns `200` only
-after every message in the request is stored and searchable.
+The adapter preserves the original threaded HTTP concurrency model. Each Add returns
+`200` only after every message in that request is stored and searchable.
 
 ## Docker startup
 
@@ -102,8 +102,8 @@ used as retrieval text: Search returns stored memory evidence, not a final answe
   `user_id`'s memory.
 - `session_id`, role, source timestamp, request ID, and message position are retained as
   metadata. Sessions group events but do not weaken user isolation.
-- Add and Search are synchronous. A shared lock prevents partial multi-index visibility
-  under the evaluator's concurrent HTTP load.
+- Add and Search are synchronous and dispatch directly to the original memory kernel;
+  different evaluator requests can run concurrently.
 - The submitted zero-secret profile uses encrypted, in-process truth storage plus
   deterministic keyword/vector retrieval. Run exactly one container replica. State is
   intentionally fresh for an evaluation run and is lost if that container is restarted.
