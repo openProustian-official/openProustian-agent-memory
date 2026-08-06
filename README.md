@@ -122,6 +122,21 @@ python -m unittest tests.unit.competition.test_contract
 Then run the two `curl` examples above against the built container. `GET /healthz` must
 return HTTP 200 before evaluation starts.
 
+### LoCoMo over HTTP
+
+`locomo_http_eval.py` evaluates the deployed path exclusively through `/add` and
+`/search`. Download `locomo10.json` from the
+[LoCoMo repository](https://github.com/snap-research/LoCoMo), start this service, then run:
+
+```bash
+python locomo_http_eval.py --data /path/to/locomo10.json --samples 0 --max-questions 20
+```
+
+Use `--output locomo-results.json` to retain per-question results. This retrieval test
+needs no model API. It reports evidence recall, hit rate, MRR, latency, and a simple
+answer-in-retrieved-context diagnostic. A real generated-answer accuracy score would
+require a separate answer model or LLM judge.
+
 ## Original method, authors, technical report, and submission changes
 
 - **Original method and implementation:** openJiuwen Agent Memory project contributors.
