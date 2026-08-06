@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir "cryptography==42.0.8" \
+RUN pip install --no-cache-dir "cryptography==42.0.8" "openai>=1.0,<3" \
     && useradd --create-home --uid 10001 app
 
 COPY --chown=app:app src/ /app/src/
