@@ -27,8 +27,7 @@ _SRC = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "src"
 )
 if _SRC not in sys.path:
-    # 直接运行且未做 editable 安装/PYTHONPATH 配置时的兜底。导入优先级由 Docker
-    # editable 安装或 scripts/run-*.sh 保证，避免运行时把路径强插到最前。
+    # 直接运行且未配置 PYTHONPATH 时的兜底；竞赛适配器会显式设置导入根。
     sys.path.append(_SRC)
 
 Config = import_module("profiles").Config

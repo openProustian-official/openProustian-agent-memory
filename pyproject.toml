@@ -38,12 +38,6 @@ deploy = [
     "psycopg[binary,pool]>=3.1",
     "pyyaml>=6",
 ]
-# MCP surface（bootstrap/mcp_server）：把记忆动词暴露为 Model Context Protocol 工具。
-mcp = [
-    "mcp>=1.2",
-    "pyyaml>=6",
-]
-
 [dependency-groups]
 dev = [
     "pytest>=8.0,<9.0",
@@ -67,7 +61,6 @@ include = [
     "ingest*",
     "retrieval*",
     "storage*",
-    "agent_plugin*",
 ]
 
 [tool.pytest.ini_options]
