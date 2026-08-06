@@ -201,9 +201,7 @@ Search 的处理方式保持 mem2.0 原有语义：
 }
 ```
 
-## 原始 mem2.0 技术报告
-
-以下内容直接复制自 `origin/mem2.0:docs/design/architecture.md`，未重新撰写。
+## 技术报告
 
 # agent-memory架构设计（Architecture）
 
