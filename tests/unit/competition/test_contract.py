@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from threading import Thread
 from unittest.mock import patch
+from urllib.request import urlopen
 
-from bootstrap.competition_server import CompetitionError, CompetitionService
+from bootstrap.competition_server import (
+    CompetitionError,
+    CompetitionService,
+    make_http_server,
+)
 
 
 def _add_payload(
@@ -64,6 +71,37 @@ class CompetitionContractTests(unittest.TestCase):
         self.assertTrue(result["data"])
         self.assertEqual(result["data"][0]["content"], "The launch codename is Proust.")
         self.assertEqual(set(result["data"][0]), {"id", "content", "score"})
+
+    def test_add_accepts_optional_timestamp(self) -> None:
+        payload = _add_payload(content="Timestamp is optional in the platform contract.")
+        payload["messages"][0].pop("timestamp")
+
+        response = self.service.add(payload)
+        result = self.service.search(
+            {"query": "What is optional?", "user_id": payload["user_id"], "top_k": 100}
+        )
+
+        self.assertTrue(response["success"])
+        self.assertEqual(
+            [item["content"] for item in result["data"]],
+            ["Timestamp is optional in the platform contract."],
+        )
+
+    def test_official_health_path_and_legacy_alias_return_2xx(self) -> None:
+        http_server = make_http_server(self.service, host="127.0.0.1", port=0)
+        thread = Thread(target=http_server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(http_server.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(http_server.shutdown)
+        host, port = http_server.server_address
+
+        for path in ("/health", "/healthz"):
+            with self.subTest(path=path):
+                with urlopen(f"http://{host}:{port}{path}", timeout=2) as response:
+                    body = json.loads(response.read().decode("utf-8"))
+                self.assertEqual(response.status, 200)
+                self.assertEqual(body["status"], "ok")
 
     def test_search_is_exactly_isolated_by_user_id(self) -> None:
         self.service.add(
@@ -156,7 +194,6 @@ class CompetitionContractTests(unittest.TestCase):
                 [item["content"] for item in result["data"]],
                 [f"Marker value is token{index}."],
             )
-
 
 if __name__ == "__main__":
     unittest.main()

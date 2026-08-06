@@ -52,7 +52,9 @@ def _required_string(payload: dict[str, Any], field: str) -> str:
     return value
 
 
-def _timestamp_iso(value: Any, index: int) -> str:
+def _timestamp_iso(value: Any, index: int) -> str | None:
+    if value is None:
+        return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise CompetitionError(400, f"messages[{index}].timestamp must be Unix milliseconds")
     try:
@@ -103,21 +105,22 @@ class CompetitionService:
             role = _required_string(message, "role")
             content = _required_string(message, "content")
             timestamp = message.get("timestamp")
-            items.append(
-                {
-                    "content": content,
-                    "occurred_at": _timestamp_iso(timestamp, index),
-                    "sequence": index,
-                    "idempotency_key": f"{request_id}:{index}",
-                    "metadata": {
-                        "request_id": request_id,
-                        "session_id": session_id,
-                        "role": role,
-                        "timestamp": timestamp,
-                        "message_index": index,
-                    },
-                }
-            )
+            item = {
+                "content": content,
+                "sequence": index,
+                "idempotency_key": f"{request_id}:{index}",
+                "metadata": {
+                    "request_id": request_id,
+                    "session_id": session_id,
+                    "role": role,
+                    "timestamp": timestamp,
+                    "message_index": index,
+                },
+            }
+            occurred_at = _timestamp_iso(timestamp, index)
+            if occurred_at is not None:
+                item["occurred_at"] = occurred_at
+            items.append(item)
 
         payload_fingerprint = _fingerprint(payload)
         response = {
@@ -274,7 +277,7 @@ def _handler_class(service: CompetitionService, max_body_bytes: int):
 
         def do_GET(self) -> None:  # noqa: N802
             path = urlsplit(self.path).path.rstrip("/") or "/"
-            if path == "/healthz":
+            if path in {"/health", "/healthz"}:
                 self._send(200, {"status": "ok", "profile": "offline"})
             elif path == "/":
                 self._send(200, {"service": "agent-memory", "add": "/add", "search": "/search"})
