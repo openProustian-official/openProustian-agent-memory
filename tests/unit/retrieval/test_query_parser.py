@@ -42,7 +42,7 @@ def test_simple_parser_uses_sanitized_text_for_raw_and_tokens() -> None:
     parsed = parser.parse(
         RetrievalQuery(
             text="[Fri 2026-03-27 06:16 UTC]\n"
-            "Sender (untrusted metadata): openJiuwen-bot\n"
+            "Sender (untrusted metadata): proustian-bot\n"
             "北京 weather"
         )
     )

@@ -124,8 +124,8 @@ Then verify that `GET /health`, Add, and Search all return HTTP 200.
 
 ## Original method and submission changes
 
-- Original implementation: openJiuwen Agent Memory project contributors.
-- Original source: [openJiuwen/agent-memory, branch `mem2.0`](https://gitcode.com/openJiuwen/agent-memory/tree/mem2.0), imported from revision `b810f7f61abc12791f80cffe4f5157221a25b9bf`.
+- Original implementation: proustian Agent Memory project contributors.
+- Original source: [proustian/agent-memory, branch `mem2.0`](https://gitcode.com/proustian/agent-memory/tree/mem2.0), imported from revision `b810f7f61abc12791f80cffe4f5157221a25b9bf`.
 - Technical report: [`docs/design/architecture.md`](docs/design/architecture.md), with
   interface specifications under [`docs/specs/`](docs/specs/).
 - Submission change: AgentMemories wire adapter, minimal Docker packaging, contract

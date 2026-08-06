@@ -16,7 +16,7 @@ def test_strips_bracket_timestamp() -> None:
 
 
 def test_strips_sender_line() -> None:
-    result = sanitize_query("Sender (untrusted metadata): openJiuwen-bot\n北京天气")
+    result = sanitize_query("Sender (untrusted metadata): proustian-bot\n北京天气")
 
     assert result == "北京天气", "应整行剥除 sender 元数据"
 

@@ -555,7 +555,7 @@ agent-memory/
 │   └── RULES.md
 │
 ├── agent_plugin/                   # Agent 插件接入（依赖内核的封装）
-│   ├── JiwenSwarm/
+│   ├── Proustian/
 │   ├── openclaw/
 │   ├── codex/
 │   └── hermes/
