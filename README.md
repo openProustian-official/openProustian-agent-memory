@@ -181,16 +181,6 @@ curl -X POST http://127.0.0.1:8000/search \
   -d '{"user_id":"user-1","query":"What seat do I prefer?","top_k":10}'
 ```
 
-Search 的处理方式保持 mem2.0 原有语义：
-
-1. 适配层把 `user_id` 映射为 mem2.0 的 `scope`，不同用户的数据相互隔离。
-2. `query` 原样传给内核的 `search` verb；`options` 即使由评测器传入，也不会拼接进
-   query，避免 Search 生成或暗示最终答案。
-3. 原内核执行查询解析、多通道召回、融合、可选重排和披露；使用哪些索引与插件由
-   mem2.0 配置决定，比赛适配层不固定具体模型或服务商。
-4. `top_k` 默认为 `100`，比赛配置最大 100；结果按相关性顺序返回且最多 100 条，只包含
-   `id`、`content` 和 `score` 形式的记忆证据，最终回答由比赛平台统一生成。
-
 返回示例：
 
 ```json
