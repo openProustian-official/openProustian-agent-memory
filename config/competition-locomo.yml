@@ -2,12 +2,13 @@
 # Model credentials and backend addresses are injected through environment variables.
 profile: competition-locomo-mem2
 
-# The competition adapter maps each Add message to the original write(infer=true)
-# path and permits the top-200 recall depth used by the mem2.0 LoCoMo runner.
+# The competition adapter maps each Add message to the original
+# write(infer=true, middle=true) path and caps Search at the competition top-100.
 competition:
   add_infer: true
+  add_middle: true
   canonicalize_roles: true
-  max_top_k: 200
+  max_top_k: 100
 
 memory_api:
   globals:
@@ -143,7 +144,7 @@ memory_api:
         kv_store: default
         over_fetch_factor: 4
         over_fetch_floor: 60
-        recall_max: 200
+        recall_max: 100
         rerank_max: 50
         min_score: 0.0
         min_score_ratio: 0.0

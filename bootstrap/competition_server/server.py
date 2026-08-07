@@ -103,6 +103,9 @@ class CompetitionService:
         if not isinstance(competition, dict):
             competition = {}
         self._add_infer = _truthy(competition.get("add_infer", False))
+        self._add_middle = _truthy(competition.get("add_middle", False))
+        if self._add_middle and not self._add_infer:
+            raise ValueError("competition.add_middle requires competition.add_infer")
         self._canonicalize_roles = _truthy(competition.get("canonicalize_roles", False))
         self._max_top_k = int(competition.get("max_top_k", _DEFAULT_MAX_TOP_K))
         if self._max_top_k < 1:
@@ -153,6 +156,7 @@ class CompetitionService:
                 metadata.update(
                     {
                         "infer": "true",
+                        **({"middle": "true"} if self._add_middle else {}),
                         "write_id": write_id,
                         "seed_key": f"{user_id}/{session_id}/{write_id}",
                         "observation_date": occurred_at[:10] if occurred_at else "",
@@ -265,7 +269,7 @@ class CompetitionService:
                 kind="InternalError",
             )
         data = []
-        for hit in hits:
+        for hit in hits[:top_k]:
             if not isinstance(hit, dict):
                 continue
             data.append(

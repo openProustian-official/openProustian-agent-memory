@@ -7,14 +7,14 @@ LLM 和 Embedding API，模型厂商与具体模型名称由部署方通过环�
 
 模型调用位置：
 
-- Add 为每条消息设置 `infer=true`，调用原始 LLM Extractor、Abstractor、Associator，
+- Add 为每条消息设置 `infer=true`、`middle=true`，调用原始 LLM Extractor、Abstractor、Associator，
   并按构建链需要调用 Classifier，把派生记忆写入索引。
 - Add 在生成向量索引时调用 Embedding API。
 - Search 使用 Embedding API 向量化原问题，同时执行 Elasticsearch 关键词召回和
   Milvus 向量召回。
 - 融合使用 `weighted_rrf`：`k=20`、vector 权重 2、keyword 权重 1。
-- 关闭图、L0/L1 和 reranker；每路最多召回 200，相关性阈值全部为 0。
-- LoCoMo 配置允许 `/search` 请求 `top_k=200`；未加载配置时比赛服务仍限制为 100。
+- 关闭图、L0/L1 和 reranker；每路最多召回 100，相关性阈值全部为 0。
+- 比赛配置允许 `/search` 请求 `top_k=100`，并保证最终返回不超过 100 条。
 
 接口要求：
 
@@ -154,7 +154,7 @@ python -m bootstrap.competition_server \
 比赛 HTTP 封装位于 `bootstrap/competition_server/server.py`：
 
 - `CompetitionService.add()`：把 `POST /add` 转成原内核的 `batch_add`；LoCoMo 配置会给
-  每条消息加入 `infer=true`，触发原始 LLM 记忆抽取路径。
+  每条消息加入 `infer=true`、`middle=true`，触发原始中期记忆与 LLM 演进路径。
 - `CompetitionService.search()`：把 `POST /search` 转成原内核的 `search`。
 - `_handler_class()`：提供 `/add`、`/search` 和 `/health` HTTP 路由。
 - `bootstrap/competition_server/__main__.py`：服务启动入口。
@@ -188,7 +188,7 @@ Search 的处理方式保持 mem2.0 原有语义：
    query，避免 Search 生成或暗示最终答案。
 3. 原内核执行查询解析、多通道召回、融合、可选重排和披露；使用哪些索引与插件由
    mem2.0 配置决定，比赛适配层不固定具体模型或服务商。
-4. `top_k` 默认为 `100`；离线基线最大 100，LoCoMo 配置最大 200。结果按相关性顺序返回，只包含
+4. `top_k` 默认为 `100`，比赛配置最大 100；结果按相关性顺序返回且最多 100 条，只包含
    `id`、`content` 和 `score` 形式的记忆证据，最终回答由比赛平台统一生成。
 
 返回示例：

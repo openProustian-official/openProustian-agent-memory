@@ -4,15 +4,37 @@ import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.request import urlopen
 
+from bootstrap.core.config_loader import load_layer
 from bootstrap.competition_server import (
     CompetitionError,
     CompetitionService,
     make_http_server,
 )
+
+
+class _RecordingNativeServer:
+    def __init__(self, settings: dict) -> None:
+        self.config = SimpleNamespace(settings=settings, profile=settings.get("profile", "test"))
+        self.calls: list[tuple[str, dict]] = []
+
+    def dispatch(self, verb: str, payload: dict) -> tuple[int, dict]:
+        self.calls.append((verb, payload))
+        if verb == "batch_add":
+            return 200, {"outcomes": [{"ok": True} for _ in payload["items"]]}
+        if verb == "search":
+            return 200, {
+                "hits": [
+                    {"item_id": str(index), "content": f"memory-{index}", "score": 1.0}
+                    for index in range(150)
+                ]
+            }
+        raise AssertionError(f"unexpected verb: {verb}")
 
 
 def _add_payload(
@@ -170,6 +192,26 @@ class CompetitionContractTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 with self.assertRaisesRegex(CompetitionError, message):
                     self.service.search(payload)
+
+    def test_competition_profile_enforces_infer_middle_and_top_100(self) -> None:
+        repository_root = Path(__file__).resolve().parents[3]
+        layer = load_layer(str(repository_root / "config" / "competition-locomo.yml"))
+        native = _RecordingNativeServer(layer)
+        service = CompetitionService(native)
+
+        service.add(_add_payload())
+        _, add_call = native.calls[-1]
+        metadata = add_call["items"][0]["metadata"]
+        self.assertEqual(metadata["infer"], "true")
+        self.assertEqual(metadata["middle"], "true")
+
+        result = service.search({"query": "q", "user_id": "u", "top_k": 100})
+        self.assertEqual(len(result["data"]), 100)
+        _, search_call = native.calls[-1]
+        self.assertEqual(search_call["k"], 100)
+
+        with self.assertRaisesRegex(CompetitionError, "between 1 and 100"):
+            service.search({"query": "q", "user_id": "u", "top_k": 101})
 
     def test_concurrent_adds_remain_searchable_and_isolated(self) -> None:
         count = 8
