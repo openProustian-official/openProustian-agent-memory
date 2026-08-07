@@ -31,7 +31,7 @@ from server import Server  # noqa: E402
 
 _TENANT_ID = "agentmemories-evaluation"
 _DEFAULT_TOP_K = 100
-_MAX_TOP_K = 100
+_DEFAULT_MAX_TOP_K = 100
 _DEFAULT_MAX_BODY_BYTES = 64 * 1024 * 1024
 
 
@@ -50,6 +50,20 @@ def _required_string(payload: dict[str, Any], field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise CompetitionError(400, f"{field} must be a non-empty string")
     return value
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _role_content(role: str, content: str) -> str:
+    canonical_role = role.strip().lower()
+    prefix = f"[{canonical_role}]:"
+    if content.lstrip().lower().startswith(prefix):
+        return content
+    return f"{prefix} {content}"
 
 
 def _timestamp_iso(value: Any, index: int) -> str | None:
@@ -85,10 +99,30 @@ class CompetitionService:
     def __init__(self, native_server: Server) -> None:
         self._native = native_server
         self._completed_adds: dict[str, tuple[str, dict[str, Any]]] = {}
+        competition = native_server.config.settings.get("competition", {})
+        if not isinstance(competition, dict):
+            competition = {}
+        self._add_infer = _truthy(competition.get("add_infer", False))
+        self._canonicalize_roles = _truthy(competition.get("canonicalize_roles", False))
+        self._max_top_k = int(competition.get("max_top_k", _DEFAULT_MAX_TOP_K))
+        if self._max_top_k < 1:
+            raise ValueError("competition.max_top_k must be positive")
+
+    @property
+    def profile(self) -> str:
+        return self._native.config.profile
+
+    @classmethod
+    def build_configured(
+        cls,
+        layers: list[dict[str, Any]] | None = None,
+    ) -> "CompetitionService":
+        """Build the competition adapter from layers stacked on ``OFFLINE``."""
+        return cls(Server.build(load_config([OFFLINE, *(layers or [])])))
 
     @classmethod
     def build_offline(cls) -> "CompetitionService":
-        return cls(Server.build(load_config([OFFLINE])))
+        return cls.build_configured()
 
     def add(self, payload: dict[str, Any]) -> dict[str, Any]:
         request_id = _required_string(payload, "request_id")
@@ -105,19 +139,31 @@ class CompetitionService:
             role = _required_string(message, "role")
             content = _required_string(message, "content")
             timestamp = message.get("timestamp")
+            occurred_at = _timestamp_iso(timestamp, index)
+            memory_content = _role_content(role, content) if self._canonicalize_roles else content
+            metadata = {
+                "request_id": request_id,
+                "session_id": session_id,
+                "role": role,
+                "timestamp": timestamp,
+                "message_index": index,
+            }
+            if self._add_infer:
+                write_id = f"{request_id}:{index}"
+                metadata.update(
+                    {
+                        "infer": "true",
+                        "write_id": write_id,
+                        "seed_key": f"{user_id}/{session_id}/{write_id}",
+                        "observation_date": occurred_at[:10] if occurred_at else "",
+                    }
+                )
             item = {
-                "content": content,
+                "content": memory_content,
                 "sequence": index,
                 "idempotency_key": f"{request_id}:{index}",
-                "metadata": {
-                    "request_id": request_id,
-                    "session_id": session_id,
-                    "role": role,
-                    "timestamp": timestamp,
-                    "message_index": index,
-                },
+                "metadata": metadata,
             }
-            occurred_at = _timestamp_iso(timestamp, index)
             if occurred_at is not None:
                 item["occurred_at"] = occurred_at
             items.append(item)
@@ -189,8 +235,8 @@ class CompetitionService:
         top_k = payload.get("top_k", _DEFAULT_TOP_K)
         if isinstance(top_k, bool) or not isinstance(top_k, int):
             raise CompetitionError(400, "top_k must be an integer")
-        if not 1 <= top_k <= _MAX_TOP_K:
-            raise CompetitionError(400, f"top_k must be between 1 and {_MAX_TOP_K}")
+        if not 1 <= top_k <= self._max_top_k:
+            raise CompetitionError(400, f"top_k must be between 1 and {self._max_top_k}")
 
         # The evaluator's options are intentionally not added to the query: Search
         # returns memory evidence, never an option-derived answer.
@@ -278,7 +324,7 @@ def _handler_class(service: CompetitionService, max_body_bytes: int):
         def do_GET(self) -> None:  # noqa: N802
             path = urlsplit(self.path).path.rstrip("/") or "/"
             if path in {"/health", "/healthz"}:
-                self._send(200, {"status": "ok", "profile": "offline"})
+                self._send(200, {"status": "ok", "profile": service.profile})
             elif path == "/":
                 self._send(200, {"service": "agent-memory", "add": "/add", "search": "/search"})
             else:

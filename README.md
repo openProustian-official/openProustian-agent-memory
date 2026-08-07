@@ -12,8 +12,8 @@ python -m pip install -e .
 python -m bootstrap.competition_server --host 0.0.0.0 --port 8000
 ```
 
-这套启动方式直接使用 mem2.0 的默认离线装配，不绑定任何模型厂商，也不要求模型
-API Key。比赛适配层支持 HTTP/JSON 调用：
+不传配置文件时，服务使用 `src/config/defaults.py` 的 mem2.0 默认装配。需要切换模型
+或检索预算时，可以在命令末尾追加 YAML/JSON 配置层。比赛适配层支持 HTTP/JSON 调用：
 
 | 用途 | 方法 | 路径 |
 | --- | --- | --- |
@@ -29,132 +29,113 @@ curl http://127.0.0.1:8000/health
 
 ## Docker 启动
 
+已发布的比赛镜像：
+
 ```bash
-docker build -t proustian-agent-memory .
+docker pull ghcr.io/hanxin-chen/openproustian-agent-memory:latest
+```
+
+先按下一节准备 `agent-memory.env`，再显式加载镜像内的比赛配置启动：
+
+```bash
 docker run --rm --name proustian-agent-memory \
   -p 8000:8000 \
-  proustian-agent-memory
+  --env-file agent-memory.env \
+  ghcr.io/hanxin-chen/openproustian-agent-memory:latest \
+  python -m bootstrap.competition_server \
+    --host 0.0.0.0 \
+    --port 8000 \
+    /app/config/competition-locomo.yml
 ```
 
-也可以使用 Compose：
+也可以从公开仓库构建相同的应用镜像：
 
 ```bash
-docker compose up --build
+docker build -t proustian-agent-memory .
 ```
+
+然后将上面 `docker run` 中的镜像名替换为 `proustian-agent-memory`。服务就绪后：
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+应返回 `{"status":"ok","profile":"competition-locomo-mem2"}`。Redis、Elasticsearch、
+Milvus 和模型服务独立部署，通过环境变量连接，不包含在应用镜像中。
 
 ## LLM 与向量化模型接入
 
-模型的默认装配配置位于 `src/config/defaults.py`：
+模型与存储配置集中在 `config/competition-locomo.yml`。该配置使用 OpenAI-compatible
+LLM 和 Embedding API，模型厂商与具体模型名称由部署方通过环境变量选择。
 
-- `llm.default` 默认使用 `echo`。
-- `embedder.default` 默认使用 `hashing`。
-- `globals.embedder_dim` 是向量维度，必须与向量化模型实际输出长度一致。
+模型调用位置：
 
-仓库已经提供兼容 Chat Completions API 的 LLM 适配器
-`src/common/llm/llm_impl/openai_llm.py`，以及兼容 Embeddings API 的向量化适配器
-`src/common/embedder/embedder_impl/openai_embedder.py`。部署方可使用任何实现这两类协议的
-云端服务或自部署服务。
+- Add 为每条消息设置 `infer=true`，调用原始 LLM Extractor、Abstractor、Associator，
+  并按构建链需要调用 Classifier，把派生记忆写入索引。
+- Add 在生成向量索引时调用 Embedding API。
+- Search 不调用回答模型，也不让 LLM 生成答案；它使用 Embedding API 向量化原问题，
+  同时执行 Elasticsearch 关键词召回和 Milvus 向量召回。
+- 融合使用 `weighted_rrf`：`k=20`、vector 权重 2、keyword 权重 1。
+- 关闭图、L0/L1 和 reranker；每路最多召回 200，相关性阈值全部为 0。
+- LoCoMo 配置允许 `/search` 请求 `top_k=200`；未加载配置时比赛服务仍限制为 100。
 
-接入时先在 `src/config/defaults.py` 顶部增加：
+接口要求：
 
-```python
-import os
-```
+- LLM `BASE_URL` 通常以 `/v1` 结尾，并提供 `POST {LLM_BASE_URL}/chat/completions`。
+- Embedding `BASE_URL` 通常以 `/v1` 结尾，并提供
+  `POST {EMBEDDER_BASE_URL}/embeddings`。
+- `LLM_MODEL` 和 `EMBEDDER_MODEL` 必须填写对应服务实际接受的模型 ID。
+- 当前 Milvus collection 和配置使用 1024 维向量，Embedding 输出必须严格为 1024 维。
+- API Key 由部署环境提供；对于不校验鉴权的本地兼容服务，也要传入非空占位值。
 
-然后把默认的：
-
-```python
-"embedder": {_D: {"target": "hashing", "params": {"tokenizer": _D}}},
-"llm": {_D: "echo"},
-```
-
-替换为：
-
-```python
-"embedder": {
-    _D: {
-        "target": "openai",
-        "params": {
-            "embedder_base_url": os.environ.get("EMBEDDER_BASE_URL", ""),
-            "embedder_api_key": os.environ.get("EMBEDDER_API_KEY", ""),
-            "embedder_model": os.environ.get("EMBEDDER_MODEL", ""),
-            "embedder_dim": 1024,
-            "embedder_max_batch": 128,
-        },
-    }
-},
-"llm": {
-    _D: {
-        "target": "openai",
-        "params": {
-            "llm_base_url": os.environ.get("LLM_BASE_URL", ""),
-            "llm_api_key": os.environ.get("LLM_API_KEY", ""),
-            "llm_model": os.environ.get("LLM_MODEL", ""),
-            "llm_temperature": 0.0,
-            "llm_max_tokens": 4096,
-        },
-    }
-},
-```
-
-示例中的 `1024` 只是占位值。部署方还需要把同一文件中
-`globals.embedder_dim` 的值改为该向量化模型的真实输出维度，并保证
-`globals.embedder_dim` 与 `embedder_dim` 完全一致。
-
-本地启动前设置连接信息：
+先生成一次加密根密钥并妥善保存：
 
 ```bash
-export LLM_BASE_URL=https://your-llm-service.example/v1
-export LLM_API_KEY=your-llm-key
-export LLM_MODEL=your-chat-model
-
-export EMBEDDER_BASE_URL=https://your-embedding-service.example/v1
-export EMBEDDER_API_KEY=your-embedding-key
-export EMBEDDER_MODEL=your-embedding-model
-
-python -m bootstrap.competition_server --host 0.0.0.0 --port 8000
+openssl rand -hex 32
 ```
 
-LLM 服务需要提供 `POST {LLM_BASE_URL}/chat/completions`，向量化服务需要提供
-`POST {EMBEDDER_BASE_URL}/embeddings`。API Key 只通过部署环境注入，不要提交到公开
-仓库。
+在运行目录新建不提交到 Git 的 `agent-memory.env`，把生成结果填入对应字段：
 
-Docker 启动时传入相同变量：
+```dotenv
+LLM_BASE_URL=https://your-llm-service.example/v1
+LLM_API_KEY=your-llm-api-key
+LLM_MODEL=your-chat-model-id
+
+EMBEDDER_BASE_URL=https://your-embedding-service.example/v1
+EMBEDDER_API_KEY=your-embedding-api-key
+EMBEDDER_MODEL=your-1024-dimension-embedding-model-id
+
+AGENT_MEMORY_ENCRYPTION_ROOT_KEY=replace-with-64-hexadecimal-characters
+
+REDIS_URL=redis://redis-host:6379/0
+ES_HOSTS=http://elasticsearch-host:9200
+MILVUS_URI=http://milvus-host:19530
+```
+
+`AGENT_MEMORY_ENCRYPTION_ROOT_KEY` 是记忆 KV 数据的 AES-256-GCM 本地加密根密钥，
+不是模型密钥。它必须是 32 字节（64 位十六进制），并在服务重启后保持不变，否则无法
+解密此前写入 Redis 的数据。
+
+若不使用 Docker，在仓库根目录安装部署依赖并加载同一配置：
 
 ```bash
-docker build -t proustian-agent-memory .
-docker run --rm --name proustian-agent-memory \
-  -p 8000:8000 \
-  -e LLM_BASE_URL \
-  -e LLM_API_KEY \
-  -e LLM_MODEL \
-  -e EMBEDDER_BASE_URL \
-  -e EMBEDDER_API_KEY \
-  -e EMBEDDER_MODEL \
-  proustian-agent-memory
+python -m pip install -e ".[deploy]"
+python -m bootstrap.competition_server \
+  --host 0.0.0.0 --port 8000 \
+  config/competition-locomo.yml
 ```
 
-若模型服务运行在 Linux Docker 宿主机，可在 `docker run` 中增加
-`--add-host=host.docker.internal:host-gateway`，并把对应 `BASE_URL` 的主机名写成
-`host.docker.internal`。
-
-接入后的调用位置：
-
-- Add：原 mem2.0 构建流程调用 LLM 进行分类等配置内启用的处理，并使用 Embedder
-  为写入内容建立向量索引。
-- Search：原查询解析器调用 LLM 进行查询改写，使用同一个 Embedder 生成查询向量，
-  再执行多通道召回、RRF 融合和重排。
-- Search 返回排序后的记忆证据，最终回答由比赛平台统一生成。
-
-如果外部服务不兼容上述协议，需要分别实现 `LLM` 或 `Embedder` 接口，并使用
-`LlmProducer.register("名称")` 或 `EmbedderProducer.register("名称")` 注册，最后把
-`src/config/defaults.py` 中相应组件的 `target` 改成该名称。
+若 Redis、Elasticsearch、Milvus 或模型服务运行在 Docker Desktop 宿主机，环境文件中的
+主机地址应使用 `host.docker.internal`，不能使用容器自身的 `127.0.0.1`。Linux Docker
+可在 `docker run` 中增加 `--add-host=host.docker.internal:host-gateway`。若各服务处于同一
+Docker network，则直接使用对应容器或 Compose service 名称。
 
 ## Add / Search 封装
 
 比赛 HTTP 封装位于 `bootstrap/competition_server/server.py`：
 
-- `CompetitionService.add()`：把 `POST /add` 转成原内核的 `batch_add`。
+- `CompetitionService.add()`：把 `POST /add` 转成原内核的 `batch_add`；LoCoMo 配置会给
+  每条消息加入 `infer=true`，触发原始 LLM 记忆抽取路径。
 - `CompetitionService.search()`：把 `POST /search` 转成原内核的 `search`。
 - `_handler_class()`：提供 `/add`、`/search` 和 `/health` HTTP 路由。
 - `bootstrap/competition_server/__main__.py`：服务启动入口。
@@ -186,9 +167,9 @@ Search 的处理方式保持 mem2.0 原有语义：
 1. 适配层把 `user_id` 映射为 mem2.0 的 `scope`，不同用户的数据相互隔离。
 2. `query` 原样传给内核的 `search` verb；`options` 即使由评测器传入，也不会拼接进
    query，避免 Search 生成或暗示最终答案。
-3. 原内核执行查询解析、多通道召回、RRF 融合、重排和披露；使用哪些索引与插件由
+3. 原内核执行查询解析、多通道召回、融合、可选重排和披露；使用哪些索引与插件由
    mem2.0 配置决定，比赛适配层不固定具体模型或服务商。
-4. `top_k` 默认为 `100`，允许范围为 `1` 到 `100`。结果按相关性顺序返回，只包含
+4. `top_k` 默认为 `100`；离线基线最大 100，LoCoMo 配置最大 200。结果按相关性顺序返回，只包含
    `id`、`content` 和 `score` 形式的记忆证据，最终回答由比赛平台统一生成。
 
 返回示例：

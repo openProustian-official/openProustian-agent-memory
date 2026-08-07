@@ -8,12 +8,22 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir "cryptography==42.0.8" "openai>=1.0,<3" \
+RUN pip install --no-cache-dir \
+        "cryptography==42.0.8" \
+        "elasticsearch>=8,<9" \
+        "httpx>=0.27" \
+        "jieba>=0.42" \
+        "numpy>=1.24" \
+        "openai>=1.0,<3" \
+        "pymilvus>=2.4" \
+        "pyyaml>=6.0" \
+        "redis>=5" \
     && useradd --create-home --uid 10001 app
 
 COPY --chown=app:app src/ /app/src/
 COPY --chown=app:app bootstrap/core/ /app/bootstrap/core/
 COPY --chown=app:app bootstrap/competition_server/ /app/bootstrap/competition_server/
+COPY --chown=app:app config/ /app/config/
 
 USER app
 

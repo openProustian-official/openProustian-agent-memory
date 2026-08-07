@@ -1,10 +1,10 @@
 """Profiles & config stacking for the kernel surface (in-process assembly).
 
-``OFFLINE`` is the no-external-deps baseline profile. ``load_config`` stacks JSON
-layers nearest-wins (later layers override earlier), mirroring how the CLI passes
-``--config a.json b.json`` on top of ``OFFLINE``. The minimal reference build
-ignores everything but the ``profile`` name and any ``policies`` map (forwarded to
-the in-memory PolicyManager); a real build would select plugins/storage here.
+``OFFLINE`` is the baseline profile. ``load_config`` stacks already-loaded config
+layers nearest-wins (later top-level keys override earlier ones). ``Server.build``
+passes the resolved ``memory_api`` namespace to the original mem2.0 assembler, so
+model plugins, stores, and retrieval budgets can be selected without changing the
+competition HTTP adapter.
 """
 
 from __future__ import annotations
