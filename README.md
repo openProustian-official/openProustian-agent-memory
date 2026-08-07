@@ -27,43 +27,7 @@ python -m bootstrap.competition_server --host 0.0.0.0 --port 8000
 curl http://127.0.0.1:8000/health
 ```
 
-## Docker 启动
-
-已发布的比赛镜像：
-
-```bash
-docker pull ghcr.io/hanxin-chen/openproustian-agent-memory:latest
-```
-
-先按下一节准备 `agent-memory.env`，再显式加载镜像内的比赛配置启动：
-
-```bash
-docker run --rm --name proustian-agent-memory \
-  -p 8000:8000 \
-  --env-file agent-memory.env \
-  ghcr.io/hanxin-chen/openproustian-agent-memory:latest \
-  python -m bootstrap.competition_server \
-    --host 0.0.0.0 \
-    --port 8000 \
-    /app/config/competition-locomo.yml
-```
-
-也可以从公开仓库构建相同的应用镜像：
-
-```bash
-docker build -t proustian-agent-memory .
-```
-
-然后将上面 `docker run` 中的镜像名替换为 `proustian-agent-memory`。服务就绪后：
-
-```bash
-curl http://127.0.0.1:8000/health
-```
-
-应返回 `{"status":"ok","profile":"competition-locomo-mem2"}`。Redis、Elasticsearch、
-Milvus 和模型服务独立部署，通过环境变量连接，不包含在应用镜像中。
-
-## LLM 与向量化模型接入
+## Docker 启动与 LLM、向量化模型接入
 
 模型与存储配置集中在 `config/competition-locomo.yml`。该配置使用 OpenAI-compatible
 LLM 和 Embedding API，模型厂商与具体模型名称由部署方通过环境变量选择。
@@ -73,8 +37,8 @@ LLM 和 Embedding API，模型厂商与具体模型名称由部署方通过环�
 - Add 为每条消息设置 `infer=true`，调用原始 LLM Extractor、Abstractor、Associator，
   并按构建链需要调用 Classifier，把派生记忆写入索引。
 - Add 在生成向量索引时调用 Embedding API。
-- Search 不调用回答模型，也不让 LLM 生成答案；它使用 Embedding API 向量化原问题，
-  同时执行 Elasticsearch 关键词召回和 Milvus 向量召回。
+- Search 使用 Embedding API 向量化原问题，同时执行 Elasticsearch 关键词召回和
+  Milvus 向量召回。
 - 融合使用 `weighted_rrf`：`k=20`、vector 权重 2、keyword 权重 1。
 - 关闭图、L0/L1 和 reranker；每路最多召回 200，相关性阈值全部为 0。
 - LoCoMo 配置允许 `/search` 请求 `top_k=200`；未加载配置时比赛服务仍限制为 100。
@@ -88,33 +52,67 @@ LLM 和 Embedding API，模型厂商与具体模型名称由部署方通过环�
 - 当前 Milvus collection 和配置使用 1024 维向量，Embedding 输出必须严格为 1024 维。
 - API Key 由部署环境提供；对于不校验鉴权的本地兼容服务，也要传入非空占位值。
 
-先生成一次加密根密钥并妥善保存：
+先在启动 Docker 的同一个 shell 中设置模型、加密和存储变量：
 
 ```bash
-openssl rand -hex 32
-```
+export LLM_BASE_URL=https://your-llm-service.example/v1
+export LLM_API_KEY=your-llm-api-key
+export LLM_MODEL=your-chat-model-id
 
-在运行目录新建不提交到 Git 的 `agent-memory.env`，把生成结果填入对应字段：
+export EMBEDDER_BASE_URL=https://your-embedding-service.example/v1
+export EMBEDDER_API_KEY=your-embedding-api-key
+export EMBEDDER_MODEL=your-1024-dimension-embedding-model-id
 
-```dotenv
-LLM_BASE_URL=https://your-llm-service.example/v1
-LLM_API_KEY=your-llm-api-key
-LLM_MODEL=your-chat-model-id
+export AGENT_MEMORY_ENCRYPTION_ROOT_KEY=$(openssl rand -hex 32)
 
-EMBEDDER_BASE_URL=https://your-embedding-service.example/v1
-EMBEDDER_API_KEY=your-embedding-api-key
-EMBEDDER_MODEL=your-1024-dimension-embedding-model-id
-
-AGENT_MEMORY_ENCRYPTION_ROOT_KEY=replace-with-64-hexadecimal-characters
-
-REDIS_URL=redis://redis-host:6379/0
-ES_HOSTS=http://elasticsearch-host:9200
-MILVUS_URI=http://milvus-host:19530
+export REDIS_URL=redis://host.docker.internal:6379/0
+export ES_HOSTS=http://host.docker.internal:9200
+export MILVUS_URI=http://host.docker.internal:19530
 ```
 
 `AGENT_MEMORY_ENCRYPTION_ROOT_KEY` 是记忆 KV 数据的 AES-256-GCM 本地加密根密钥，
 不是模型密钥。它必须是 32 字节（64 位十六进制），并在服务重启后保持不变，否则无法
-解密此前写入 Redis 的数据。
+解密此前写入 Redis 的数据。首次生成后应保存在部署平台的 Secret 中，后续启动继续使用
+相同值。
+
+拉取已发布的比赛镜像：
+
+```bash
+docker pull ghcr.io/hanxin-chen/openproustian-agent-memory:latest
+```
+
+把上述变量逐项传入镜像，并显式加载比赛配置：
+
+```bash
+docker run --rm --name proustian-agent-memory \
+  --add-host=host.docker.internal:host-gateway \
+  -p 8000:8000 \
+  -e LLM_BASE_URL \
+  -e LLM_API_KEY \
+  -e LLM_MODEL \
+  -e EMBEDDER_BASE_URL \
+  -e EMBEDDER_API_KEY \
+  -e EMBEDDER_MODEL \
+  -e AGENT_MEMORY_ENCRYPTION_ROOT_KEY \
+  -e REDIS_URL \
+  -e ES_HOSTS \
+  -e MILVUS_URI \
+  ghcr.io/hanxin-chen/openproustian-agent-memory:latest \
+  python -m bootstrap.competition_server \
+    --host 0.0.0.0 \
+    --port 8000 \
+    /app/config/competition-locomo.yml
+```
+
+服务就绪后执行：
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+应返回 `{"status":"ok","profile":"competition-locomo-mem2"}`。Redis、Elasticsearch、
+Milvus 和模型服务独立部署，不包含在应用镜像中。若这些服务与应用容器处于同一 Docker
+network，可把 `host.docker.internal` 替换为对应容器或 service 名称。
 
 若不使用 Docker，在仓库根目录安装部署依赖并加载同一配置：
 
@@ -124,11 +122,6 @@ python -m bootstrap.competition_server \
   --host 0.0.0.0 --port 8000 \
   config/competition-locomo.yml
 ```
-
-若 Redis、Elasticsearch、Milvus 或模型服务运行在 Docker Desktop 宿主机，环境文件中的
-主机地址应使用 `host.docker.internal`，不能使用容器自身的 `127.0.0.1`。Linux Docker
-可在 `docker run` 中增加 `--add-host=host.docker.internal:host-gateway`。若各服务处于同一
-Docker network，则直接使用对应容器或 Compose service 名称。
 
 ## Add / Search 封装
 
