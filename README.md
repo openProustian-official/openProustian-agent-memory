@@ -1,31 +1,4 @@
-# agent-memory2.0
-
-## 运行仓库
-
-要求 Python 3.11+。在仓库根目录执行：
-
-```bash
-cd openProustian-agent-memory
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
-python -m bootstrap.competition_server --host 0.0.0.0 --port 8000
-```
-
-不传配置文件时，服务使用 `src/config/defaults.py` 的 mem2.0 默认装配。需要切换模型
-或检索预算时，可以在命令末尾追加 YAML/JSON 配置层。比赛适配层支持 HTTP/JSON 调用：
-
-| 用途 | 方法 | 路径 |
-| --- | --- | --- |
-| 健康检查 | `GET` | `/health`（兼容 `/healthz`） |
-| 写入记忆 | `POST` | `/add`（兼容 `/v1/add`） |
-| 检索记忆 | `POST` | `/search`（兼容 `/v1/search`） |
-
-服务启动后监听 `http://127.0.0.1:8000`，健康检查为：
-
-```bash
-curl http://127.0.0.1:8000/health
-```
+# openProustian Agent Memory
 
 ## Docker 启动与 LLM、向量化模型接入
 
@@ -114,9 +87,54 @@ curl http://127.0.0.1:8000/health
 Milvus 和模型服务独立部署，不包含在应用镜像中。若这些服务与应用容器处于同一 Docker
 network，可把 `host.docker.internal` 替换为对应容器或 service 名称。
 
-若不使用 Docker，在仓库根目录安装部署依赖并加载同一配置：
+## 本地 Python 运行（Docker 存储后端）
+
+要求 Python 3.11+ 和 Docker。先启动 Redis：
 
 ```bash
+docker run -d --name proustian-redis \
+  -p 6379:6379 \
+  -v proustian-redis-data:/data \
+  redis:7-alpine
+```
+
+启动 Elasticsearch：
+
+```bash
+docker run -d --name proustian-elasticsearch \
+  -p 9200:9200 \
+  -e discovery.type=single-node \
+  -e xpack.security.enabled=false \
+  -e ES_JAVA_OPTS="-Xms1g -Xmx1g" \
+  -v proustian-elasticsearch-data:/usr/share/elasticsearch/data \
+  docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+```
+
+启动 Milvus Standalone：
+
+```bash
+docker run -d --name proustian-milvus \
+  -p 19530:19530 \
+  -p 9091:9091 \
+  -v proustian-milvus-data:/var/lib/milvus \
+  milvusdb/milvus:v3.0.0 \
+  milvus run standalone
+```
+
+本地 Python 进程通过宿主机端口连接三个存储服务：
+
+```bash
+export REDIS_URL=redis://127.0.0.1:6379/0
+export ES_HOSTS=http://127.0.0.1:9200
+export MILVUS_URI=http://127.0.0.1:19530
+```
+
+模型变量和加密根密钥沿用上一节的设置。在仓库根目录安装部署依赖并加载比赛配置：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install -e ".[deploy]"
 python -m bootstrap.competition_server \
   --host 0.0.0.0 --port 8000 \
@@ -124,6 +142,14 @@ python -m bootstrap.competition_server \
 ```
 
 ## Add / Search 封装
+
+比赛适配层提供以下 HTTP/JSON 接口：
+
+| 用途 | 方法 | 路径 |
+| --- | --- | --- |
+| 健康检查 | `GET` | `/health`（兼容 `/healthz`） |
+| 写入记忆 | `POST` | `/add`（兼容 `/v1/add`） |
+| 检索记忆 | `POST` | `/search`（兼容 `/v1/search`） |
 
 比赛 HTTP 封装位于 `bootstrap/competition_server/server.py`：
 
